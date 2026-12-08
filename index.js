@@ -164,7 +164,7 @@ async function reloadHandler(restart) {
   conn.ev.on('messages.upsert', conn.handler)
   conn.ev.on('connection.update', conn.connectionUpdate)
   conn.ev.on('creds.update', conn.credsUpdate)
-  const WELCOME_IMG = "https://files.catbox.moe/9urkqm.jpg"
+  const WELCOME_IMG = "https://files.catbox.moe/7t40rg.jpg"
 
 conn.ev.on('group-participants.update', async (update) => {
   try {
