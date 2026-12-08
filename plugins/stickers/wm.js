@@ -50,38 +50,69 @@ let handler = async (m, { conn, args }) => {
   }
   let target = unwrap(quotedMsg)
   if (!target?.stickerMessage) {
-    return conn.sendMessage(chatId, { text: `⚠️ Eso no es un sticker.\n\nResponde a un sticker, no a un texto o una imagen.` }, { quoted: m })
+    return conn.sendMessage(chatId, { text: `⚠️ Eso no es un sticker.` }, { quoted: m })
   }
 
-  try {
-    await conn.sendMessage(chatId, { react: { text: "⏳", key: m.key } })
-  } catch {}
+  try { await conn.sendMessage(chatId, { react: { text: "⏳", key: m.key } }) } catch {}
 
   try {
     let packname = (args?.join(" ") || "").trim() || "hrz"
-
-    // Bajamos el sticker directo del mensaje citado, sin depender de downloadMediaMessage
     let media = null
+
+    // FORMA 1: La que sí jala en tu bot - con el mensaje completo
     try {
-      let stream = await conn.downloadContentFromMessage(target.stickerMessage, "sticker")
-      let chunks = []
-      for await (let chunk of stream) chunks.push(chunk)
-      media = Buffer.concat(chunks)
+      let quotedObj = {
+        key: {
+          remoteJid: chatId,
+          id: ctx.stanzaId,
+          participant: ctx.participant || ctx.mentionedJid?.[0],
+          fromMe: ctx.participant ? ctx.participant === conn.user?.id : false
+        },
+        message: quotedMsg
+      }
+      if (conn.downloadMediaMessage) {
+        media = await conn.downloadMediaMessage(quotedObj)
+        console.log("WM Forma 1 OK, tamaño:", media?.length)
+      }
     } catch (e) {
-      console.log("downloadContent falló:", e.message)
+      console.log("WM Forma 1 falló:", e.message)
+    }
+
+    // FORMA 2: Si la 1 falla, con downloadContentFromMessage directo
+    if (!media || !media.length) {
+      try {
+        let stream = await conn.downloadContentFromMessage(target.stickerMessage, "sticker")
+        let chunks = []
+        for await (let chunk of stream) chunks.push(chunk)
+        media = Buffer.concat(chunks)
+        console.log("WM Forma 2 OK, tamaño:", media?.length)
+      } catch (e) {
+        console.log("WM Forma 2 falló:", e.message)
+      }
+    }
+
+    // FORMA 3: Si las 2 fallan, con el mensaje original m
+    if (!media || !media.length) {
+      try {
+        if (conn.downloadMediaMessage) {
+          media = await conn.downloadMediaMessage(m)
+        }
+      } catch (e) {
+        console.log("WM Forma 3 falló:", e.message)
+      }
     }
 
     if (!media || !media.length) {
-      return conn.sendMessage(chatId, { text: `❌ No pude bajar ese sticker. Intenta con otro sticker, que no sea animado.` }, { quoted: m })
+      return conn.sendMessage(chatId, { text: `❌ No pude bajar ese sticker.\n\nPrueba con un sticker que NO sea animado y que te lo haya mandado otra persona, no reenviado.` }, { quoted: m })
     }
 
     let buffer = await addExif(media, packname)
     await conn.sendMessage(chatId, { sticker: buffer }, { quoted: m })
-
     try { await conn.sendMessage(chatId, { react: { text: "✅", key: m.key } }) } catch {}
+
   } catch (e) {
     console.log("WM ERROR REAL:", e)
-    await conn.sendMessage(chatId, { text: `❌ Error: ${e.message}\n\nAsegúrate de responder a un sticker.` }, { quoted: m })
+    await conn.sendMessage(chatId, { text: `❌ Error: ${e.message}` }, { quoted: m })
   }
 }
 
