@@ -35,22 +35,12 @@ async function addExif(stickerBuffer, packname = '') {
 let handler = async (m, { conn, args }) => {
   const chatId = m.chat || m.key?.remoteJid
 
-  let ctx = m.message?.extendedTextMessage?.contextInfo
-  let quotedMsg = ctx?.quotedMessage
-  if (!quotedMsg) {
-    return conn.sendMessage(chatId, { text: `⚠️ *Responde a un Sticker*\n\n1. Deja presionado un sticker\n2. Dale Responder\n3. Escribe: .wm hrz` }, { quoted: m })
-  }
+  // 👇 AQUÍ ESTÁ LA CLAVE: tu bot usa m.quoted, no contextInfo crudo
+  let q = m.quoted || m
+  console.log("WM DEBUG mtype:", q?.mtype, "tiene download:", typeof q?.download)
 
-  let unwrap = (msg) => {
-    let n = msg
-    while (n?.viewOnceMessage?.message || n?.viewOnceMessageV2?.message || n?.ephemeralMessage?.message) {
-      n = n.viewOnceMessage?.message || n.viewOnceMessageV2?.message || n.ephemeralMessage?.message
-    }
-    return n
-  }
-  let target = unwrap(quotedMsg)
-  if (!target?.stickerMessage) {
-    return conn.sendMessage(chatId, { text: `⚠️ Eso no es un sticker.` }, { quoted: m })
+  if (!q || q.mtype !== 'stickerMessage') {
+    return conn.sendMessage(chatId, { text: `⚠️ *Responde a un Sticker*\n\n1. Deja presionado un sticker\n2. Dale Responder\n3. Escribe: .wm hrz` }, { quoted: m })
   }
 
   try { await conn.sendMessage(chatId, { react: { text: "⏳", key: m.key } }) } catch {}
@@ -59,51 +49,32 @@ let handler = async (m, { conn, args }) => {
     let packname = (args?.join(" ") || "").trim() || "hrz"
     let media = null
 
-    // FORMA 1: La que sí jala en tu bot - con el mensaje completo
-    try {
-      let quotedObj = {
-        key: {
-          remoteJid: chatId,
-          id: ctx.stanzaId,
-          participant: ctx.participant || ctx.mentionedJid?.[0],
-          fromMe: ctx.participant ? ctx.participant === conn.user?.id : false
-        },
-        message: quotedMsg
-      }
-      if (conn.downloadMediaMessage) {
-        media = await conn.downloadMediaMessage(quotedObj)
-        console.log("WM Forma 1 OK, tamaño:", media?.length)
-      }
-    } catch (e) {
-      console.log("WM Forma 1 falló:", e.message)
-    }
-
-    // FORMA 2: Si la 1 falla, con downloadContentFromMessage directo
-    if (!media || !media.length) {
+    // FORMA QUE SÍ USA TU BOT
+    if (typeof q.download === 'function') {
       try {
-        let stream = await conn.downloadContentFromMessage(target.stickerMessage, "sticker")
-        let chunks = []
-        for await (let chunk of stream) chunks.push(chunk)
-        media = Buffer.concat(chunks)
-        console.log("WM Forma 2 OK, tamaño:", media?.length)
+        media = await q.download()
+        console.log("WM download() OK, tamaño:", media?.length)
       } catch (e) {
-        console.log("WM Forma 2 falló:", e.message)
+        console.log("WM download() falló:", e.message)
       }
     }
 
-    // FORMA 3: Si las 2 fallan, con el mensaje original m
+    // Si esa falla, intentamos la de Baileys crudo
     if (!media || !media.length) {
       try {
-        if (conn.downloadMediaMessage) {
-          media = await conn.downloadMediaMessage(m)
+        let ctx = m.message?.extendedTextMessage?.contextInfo
+        let quotedObj = {
+          key: { remoteJid: chatId, id: ctx?.stanzaId, participant: ctx?.participant, fromMe: false },
+          message: ctx?.quotedMessage
         }
+        if (conn.downloadMediaMessage) media = await conn.downloadMediaMessage(quotedObj)
       } catch (e) {
-        console.log("WM Forma 3 falló:", e.message)
+        console.log("WM fallback falló:", e.message)
       }
     }
 
     if (!media || !media.length) {
-      return conn.sendMessage(chatId, { text: `❌ No pude bajar ese sticker.\n\nPrueba con un sticker que NO sea animado y que te lo haya mandado otra persona, no reenviado.` }, { quoted: m })
+      return conn.sendMessage(chatId, { text: `❌ No pude bajar ese sticker.\n\nPrueba con otro sticker, que no sea de los que se mueven.` }, { quoted: m })
     }
 
     let buffer = await addExif(media, packname)
