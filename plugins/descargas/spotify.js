@@ -1,6 +1,4 @@
 import axios from "axios"
-import yts from "yt-search"
-import ytdl from "@distube/ytdl-core"
 
 const handler = async (msg, { conn, args }) => {
   const chatId = msg.key.remoteJid
@@ -10,7 +8,7 @@ const handler = async (msg, { conn, args }) => {
   await conn.sendMessage(chatId, { text: "🔍 Buscando canción completa..." }, { quoted: msg })
 
   try {
-    // 1. BUSCAMOS EN DEEZER PARA SABER CUÁL ES LA BUENA (esto ya te funcionó)
+    // 1. BUSCAMOS EN DEEZER
     const search = await axios.get(`https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=5`, { timeout: 15000 })
     if (!search.data.data?.length) throw new Error("No encontré nada")
 
@@ -28,30 +26,35 @@ const handler = async (msg, { conn, args }) => {
 
     const r = mejores[0].r
     const tituloFinal = `${r.title} ${r.artist.name}`
-    console.log("Buscando completa YT directo:", tituloFinal)
 
     await conn.sendMessage(chatId, {
       image: { url: r.album.cover_big },
-      caption: `🎧 *${r.title}*\n👤 ${r.artist.name}\n💿 ${r.album.title}\n\n⏳ Bajando canción completa, espera 20 seg...`
+      caption: `🎧 *${r.title}*\n👤 ${r.artist.name}\n💿 ${r.album.title}\n\n⏳ Bajando completa...`
     }, { quoted: msg })
 
-    // 2. BUSCAMOS EN YOUTUBE DIRECTO, SIN API EXTERNA
+    // 2. IMPORTAMOS LAS LIBRERÍAS ADENTRO, PARA QUE SI FALTAN, TE AVISE Y NO SE MUERA EL COMANDO
+    let yts, ytdl
+    try {
+      yts = (await import("yt-search")).default
+      ytdl = (await import("@distube/ytdl-core")).default
+    } catch (e) {
+      console.log("FALTAN LIBRERIAS:", e.message)
+      return conn.sendMessage(chatId, { text: `❌ Te faltan las librerías, pon en la terminal:\n\nnpm install yt-search @distube/ytdl-core\n\nY luego reinicia el bot. Mientras tanto te mando el preview:` }, { quoted: msg })
+    }
+
     const yt = await yts(tituloFinal)
     const video = yt.videos[0]
-    if (!video) throw new Error("No encontré el video en YouTube")
-    console.log("YT directo:", video.title, video.url)
+    if (!video) throw new Error("No encontré video en YouTube")
+    console.log("YT:", video.url)
 
-    // 3. BAJAMOS EL AUDIO DIRECTO DE YOUTUBE, SIN API
-    // Escogemos el audio más liviano para que no se trabe en HidenCloud
     const info = await ytdl.getInfo(video.url)
     const format = ytdl.chooseFormat(info.formats, { quality: "lowestaudio", filter: "audioonly" })
-    if (!format?.url) throw new Error("No se pudo obtener audio de YouTube")
+    if (!format?.url) throw new Error("YouTube no dio audio")
 
     const dl = await axios.get(format.url, { responseType: "arraybuffer", timeout: 90000, headers: { "User-Agent": "Mozilla/5.0" } })
-    console.log("Audio final bytes:", dl.data.byteLength, "≈", (dl.data.byteLength / 1024 / 1024).toFixed(2), "MB")
+    console.log("Audio bytes:", dl.data.byteLength)
 
-    // Si pesa menos de 100KB es que es un error, no la canción
-    if (dl.data.byteLength < 100000) throw new Error("Audio muy pequeño, YouTube bloqueó la descarga")
+    if (dl.data.byteLength < 100000) throw new Error("Audio muy pequeño, YouTube bloqueó")
 
     await conn.sendMessage(chatId, {
       audio: Buffer.from(dl.data),
@@ -62,7 +65,7 @@ const handler = async (msg, { conn, args }) => {
 
   } catch (e) {
     console.log("SPOTIFY ERROR:", e.message)
-    await conn.sendMessage(chatId, { text: `❌ Error: ${e.message}\n\nSi dice "Status code 410" es YouTube bloqueando, prueba de nuevo en 1 min.` }, { quoted: msg })
+    await conn.sendMessage(chatId, { text: `❌ Error: ${e.message}` }, { quoted: msg })
   }
 }
 
