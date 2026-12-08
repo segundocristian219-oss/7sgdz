@@ -34,48 +34,55 @@ const handler = async (msg, { conn, args }) => {
       caption: `🎧 *${r.title}*\n👤 ${r.artist.name}\n💿 ${r.album.title}\n\n🤖 ${BOT_NAME}\n⏳ Bajando canción COMPLETA, espera 20 seg...`
     }, { quoted: msg })
 
-    // 2. BUSCAMOS EL VIDEO EN YOUTUBE CON YT-SEARCH (esto sí jala, no es ytdl)
-    let yts
-    try {
-      yts = (await import("yt-search")).default
-    } catch {
-      throw new Error("Falta yt-search, reinicia el bot")
-    }
-
+    // 2. BUSCAMOS EL VIDEO EN YOUTUBE
+    const yts = (await import("yt-search")).default
     const yt = await yts(tituloFinal)
     const video = yt.videos[0]
-    if (!video) throw new Error("No encontré video en YouTube")
+    if (!video) throw new Error("No encontré video")
     console.log("YT:", video.url)
 
-    // 3. BAJAMOS CON COBALT, NO CON YTDL - COBALT SÍ PASA EL "NOT A BOT"
     let audioUrl = null
+
+    // MÉTODO 1 - COBALT, NO USA YTDL, USA SUS PROPIOS SERVIDORES
     try {
-      const cobalt = await axios.post("https://api.cobalt.tools", {
+      const c = await axios.post("https://api.cobalt.tools", {
         url: video.url,
         isAudioOnly: true,
         aFormat: "mp3"
-      }, {
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        timeout: 60000
-      })
-      audioUrl = cobalt.data?.url
-      console.log("Cobalt:", audioUrl ? "OK" : cobalt.data)
+      }, { headers: { "Content-Type": "application/json", "Accept": "application/json" }, timeout: 60000 })
+      audioUrl = c.data?.url
+      console.log("Cobalt:", audioUrl ? "OK" : "falló")
     } catch (e) { console.log("Cobalt falló:", e.message) }
 
-    // Si Cobalt falla, intentamos con otra API que también pasa el bloqueo
+    // MÉTODO 2 - PIPED, ESPEJO DE YOUTUBE SIN BLOQUEO
     if (!audioUrl) {
       try {
-        const alt = await axios.get(`https://api.zenzxz.my.id/api/download/ytmp3?url=${encodeURIComponent(video.url)}`, { timeout: 60000 })
-        audioUrl = alt.data?.result?.download || alt.data?.download || alt.data?.url
-        console.log("API alt:", audioUrl ? "OK" : "falló")
-      } catch (e) { console.log("API alt falló:", e.message) }
+        const videoId = video.videoId
+        const p = await axios.get(`https://piped.video/api/streams/${videoId}`, { timeout: 60000 })
+        // Buscamos el audio más liviano
+        const audio = p.data?.audioStreams?.sort((a, b) => a.bitrate - b.bitrate)[0]
+        audioUrl = audio?.url
+        console.log("Piped:", audioUrl ? "OK" : "falló")
+      } catch (e) { console.log("Piped falló:", e.message) }
     }
 
-    if (!audioUrl) throw new Error("YouTube sigue bloqueando, intenta en 1 min")
+    // MÉTODO 3 - INVIDIOUS, OTRO ESPEJO
+    if (!audioUrl) {
+      try {
+        const videoId = video.videoId
+        const inv = await axios.get(`https://inv.nadeko.net/api/v1/videos/${videoId}`, { timeout: 60000 })
+        const adaptive = inv.data?.adaptiveFormats?.find(f => f.type?.startsWith("audio"))
+        audioUrl = adaptive?.url
+        console.log("Invidious:", audioUrl ? "OK" : "falló")
+      } catch (e) { console.log("Invidious falló:", e.message) }
+    }
 
-    // 4. MANDAMOS EL AUDIO COMPLETO
+    if (!audioUrl) throw new Error("YouTube y sus espejos están bloqueados ahorita, intenta en 5 min")
+
+    // 3. MANDAMOS LA COMPLETA
     const dl = await axios.get(audioUrl, { responseType: "arraybuffer", timeout: 90000, headers: { "User-Agent": "Mozilla/5.0" } })
-    console.log("Audio bytes:", dl.data.byteLength)
+    console.log("Audio final:", (dl.data.byteLength / 1024 / 1024).toFixed(2), "MB")
+    if (dl.data.byteLength < 100000) throw new Error("Audio muy pequeño")
 
     await conn.sendMessage(chatId, {
       audio: Buffer.from(dl.data),
