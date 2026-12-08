@@ -5,7 +5,7 @@ const handler = async (m, { conn, participants }) => {
 
     // 🔒 Solo estos pueden usar el comando
     const autorizados = [
-        '159606034665538',
+        '159953943830550',
         '205819731832938',
         ''
     ]
