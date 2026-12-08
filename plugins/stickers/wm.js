@@ -3,12 +3,9 @@ import crypto from 'crypto'
 const BOT_NAME = "Angel Bot • Michelle"
 
 let webp = null
-try {
-  webp = (await import('node-webpmux')).default
-  console.log("WM webpmux OK")
-} catch (e) {
-  console.log("WM webpmux NO:", e.message)
-}
+let sharp = null
+try { webp = (await import('node-webpmux')).default } catch {}
+try { sharp = (await import('sharp')).default } catch {}
 
 let handler = async (m, { conn, args, text }) => {
   const chatId = m.chat || m.key?.remoteJid
@@ -19,24 +16,30 @@ let handler = async (m, { conn, args, text }) => {
   try {
     let raw = (text || args?.join(" ") || m.text || m.body || "").replace(/^\.?wm\s*/i, "").replace(/^\.?robar\s*/i, "").trim()
     let packname = raw || "hrz"
-    console.log("WM PACKNAME:", packname)
+    console.log("WM NOMBRE:", packname)
 
     let media = await q.download()
-    let buffer = media
 
+    // 1. Dibujamos el nombre abajo en la imagen, como en tu foto de "danisita"
+    let withText = media
+    if (sharp) {
+      let base = await sharp(media).resize(512, 512, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer()
+      // Texto abajo, centrado, blanco, como en tu muestra
+      let svg = `<svg width="512" height="512" xmlns="http://www.w3.org/2000/svg">
+        <text x="256" y="500" font-family="Arial, sans-serif" font-size="42" font-weight="bold" fill="white" stroke="black" stroke-width="4" text-anchor="middle">${packname}</text>
+      </svg>`
+      withText = await sharp(base).composite([{ input: Buffer.from(svg), top: 0, left: 0 }]).webp({ quality: 90 }).toBuffer()
+    }
+
+    // 2. Le ponemos el pack para que también salga en Ver pack
+    let buffer = withText
     if (webp) {
       const img = new webp.Image()
-      await img.load(media)
-
-      // 👇 Esto es lo que hace que abajo salga el nombre como "danisita"
+      await img.load(withText)
       const json = {
         'sticker-pack-id': crypto.randomBytes(32).toString('hex'),
         'sticker-pack-name': packname,
         'sticker-pack-publisher': BOT_NAME,
-        'sticker-pack-publisher-email': '',
-        'sticker-pack-publisher-website': '',
-        'android-app-store-link': '',
-        'ios-app-store-link': '',
         emojis: ['🔥']
       }
       const jsonBuf = Buffer.from(JSON.stringify(json), 'utf8')
@@ -47,11 +50,9 @@ let handler = async (m, { conn, args, text }) => {
       exif.writeUIntLE(jsonBuf.length, 14, 4)
       img.exif = exif
       buffer = await img.save(null, { lossless: true })
-      console.log("WM exif puesto, pack:", packname)
     }
 
     await conn.sendMessage(chatId, { sticker: buffer }, { quoted: m })
-    await conn.sendMessage(chatId, { text: `✅ Listo\n\nAhora haz esto para ver el nombre:\n1. Deja presionado ESTE sticker nuevo que te acabo de mandar\n2. Dale *Añadir a Favoritos*\n3. Vuelve a darle clic al sticker\n4. Abajo te debe salir: *${packname}*` }, { quoted: m })
 
   } catch (e) {
     console.log("WM ERROR:", e)
