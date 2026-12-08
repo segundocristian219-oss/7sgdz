@@ -1,70 +1,84 @@
-import fs from 'fs'
+const BOT_NAME = "Angel Bot • Michelle"
 
-let handler = async (m, { conn, args }) => {
+let handler = async (m, { conn }) => {
+  // Compatibilidad: tu bot a veces manda `m` y a veces `msg`
+  const chatId = m.chat || m.key?.remoteJid
+  const sender = m.sender || m.key?.participant || m.key?.remoteJid || "0@s.whatsapp.net"
+  const userId = m.mentionedJid?.[0] || sender
 
-  await conn.sendMessage(m.chat, { react: { text: '🔥', key: m.key } })
+  try {
+    await conn.sendMessage(chatId, { react: { text: "🔥", key: m.key } })
+  } catch {}
 
-  let d = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Mexico_City" }))
-  let locale = 'es'
-  let week = d.toLocaleDateString(locale, { weekday: 'long' })
-  let date = d.toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' })
+  try {
+    let d = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Mexico_City" }))
+    let locale = 'es'
+    let week = d.toLocaleDateString(locale, { weekday: 'long' })
+    let date = d.toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' })
+    let hourNow = d.toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit', hour12: true }).replace('a. m.', 'A.M').replace('p. m.', 'P.M')
 
-  let hourNow = d.toLocaleTimeString('es-MX', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true
-  }).replace('a. m.', 'A.M').replace('p. m.', 'P.M')
+    let _uptime = process.uptime() * 1000
+    let uptime = clockString(_uptime)
 
-  let userId = m.mentionedJid?.[0] || m.sender
-  let user = global.db.data.users[userId]
-
-  let _uptime = process.uptime() * 1000
-  let uptime = clockString(_uptime)
-
-  let categories = {}
-  for (let plugin of Object.values(global.plugins)) {
-    if (!plugin.help || !plugin.tags) continue
-    for (let tag of plugin.tags) {
-      if (!categories[tag]) categories[tag] = []
-      categories[tag].push(...plugin.help.map(cmd => `.${cmd}`))
+    // Si no hay plugins o no hay db, no se cae, solo manda menú vacío
+    let plugins = global.plugins || {}
+    let categories = {}
+    for (let plugin of Object.values(plugins)) {
+      if (!plugin.help || !plugin.tags) continue
+      for (let tag of plugin.tags) {
+        if (!categories[tag]) categories[tag] = []
+        categories[tag].push(...plugin.help.map(cmd => `.${cmd}`))
+      }
     }
-  }
 
-  let menuText = `
+    let username = "amigo"
+    try {
+      username = userId.split('@')[0]
+    } catch {}
+
+    let menuText = `
 \`\`\`${week}, ${date}
-${hourNow} 𝖬𝖾𝗑𝗂𝖼𝗈 𝖢𝗂𝗍𝗒\`\`\`
+${hourNow} Mexico City\`\`\`
 
-👋🏻 Hola @${userId.split('@')[0]} 𝖬𝖾 𝖫𝗅𝖺𝗆𝗈 ${global.namebot}, 𝖤𝗌𝗉𝖾𝗋𝗈 𝖰𝗎𝖾 𝖲𝖾𝖺 𝖣𝖾 𝖬𝗎𝖼𝗁𝖺 𝖴𝗍𝗂𝗅𝗂𝖽𝖺𝖽 🏞️
+👋 Hola @${username} Me Llamo ${global.namebot || BOT_NAME}, Espero Que Sea De Mucha Utilidad 🌍
 
-𝖳𝗂𝖾𝗆𝗉𝗈 𝖠𝖼𝗍𝗂𝗏𝗈: ${uptime} 🏞️
+⏰ Tiempo Activo: ${uptime} 🌍
 `.trim()
 
-  for (let [tag, cmds] of Object.entries(categories)) {
-    let tagName = tag.toUpperCase().replace(/_/g, ' ')
-    menuText += `
+    for (let [tag, cmds] of Object.entries(categories)) {
+      let tagName = tag.toUpperCase().replace(/_/g, ' ')
+      menuText += `\n\n╭─── ${tagName} ───╮\n${cmds.map(cmd => `│ 🚩 *-* ${cmd}`).join('\n')}\n╰────────────╯`
+    }
 
-╭─── ${tagName} ──╮
-${cmds.map(cmd => `⭒ ִֶָ७ ꯭🚩˙⋆｡ - ${cmd}`).join('\n')}
-╰──────────╯`
-  }
-
-  await conn.sendMessage(
-    m.chat,
-    {
-      image: { url: global.banner },
-      caption: menuText,
-      contextInfo: {
-        mentionedJid: [userId]
+    // Si el banner falla, mandamos solo texto para que no se pierda el menú
+    try {
+      if (global.banner) {
+        await conn.sendMessage(chatId, {
+          image: { url: global.banner },
+          caption: menuText,
+          contextInfo: { mentionedJid: [userId] }
+        }, { quoted: m })
+        return
       }
-    },
-    { quoted: m }
-  )
+    } catch (e) {
+      console.log("Banner falló, mando solo texto:", e.message)
+    }
+
+    await conn.sendMessage(chatId, {
+      text: menuText,
+      contextInfo: { mentionedJid: [userId] }
+    }, { quoted: m })
+
+  } catch (e) {
+    console.log("MENU ERROR:", e)
+    // Último intento: menú simple para que siempre responda algo
+    await conn.sendMessage(chatId, { text: `👋 Hola, soy ${BOT_NAME}\n\nComandos:\n.menu\n.spotify <canción>\n.ping` }, { quoted: m })
+  }
 }
 
 handler.command = ['menu', 'menú', 'help', 'menuall']
-handler.help = ["𝖬𝖾𝗇𝗎𝖺𝗅𝗅"]
-handler.tags = ["𝖬𝖤𝖭𝖴𝖲"]
-
+handler.help = ["Menuall"]
+handler.tags = ["MENUS"]
 export default handler
 
 function clockString(ms) {
