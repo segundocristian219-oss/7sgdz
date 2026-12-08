@@ -1,72 +1,61 @@
 const BOT_NAME = "Angel Bot • Michelle"
 
-const handler = async (msg, { conn }) => {
-  const chatId = msg.key.remoteJid
+let handler = async (m, { conn }) => {
+  const chatId = m.chat || m.key?.remoteJid
 
-  try {
-    await conn.sendMessage(chatId, { react: { text: "⏳", key: msg.key } })
-  } catch {}
+  try { await conn.sendMessage(chatId, { react: { text: "⏳", key: m.key } }) } catch {}
 
-  // Sacamos la imagen/video: del mensaje citado o del mismo mensaje
-  let ctx = msg.message?.extendedTextMessage?.contextInfo
-  let quotedMsg = ctx?.quotedMessage
+  // 👇 AQUÍ ESTÁ LA CLAVE: tu bot usa m.quoted, no contextInfo crudo
+  let q = m.quoted || m
+  console.log("STICKER DEBUG mtype:", q?.mtype, "tiene download:", typeof q?.download)
 
-  // Desenvolvemos viewOnce / ephemeral si viene así
-  let unwrap = (m) => {
-    let n = m
-    while (n?.viewOnceMessage?.message || n?.viewOnceMessageV2?.message || n?.ephemeralMessage?.message) {
-      n = n.viewOnceMessage?.message || n.viewOnceMessageV2?.message || n.ephemeralMessage?.message
+  if (!q || (q.mtype !== 'imageMessage' && q.mtype !== 'videoMessage' && q.mtype !== 'stickerMessage')) {
+    // Si no es citado, checamos si la imagen viene en el mismo mensaje
+    if (m.mtype === 'imageMessage' || m.mtype === 'videoMessage') {
+      q = m
+    } else {
+      return conn.sendMessage(chatId, { text: "⚠️ *Responde a una imagen o video para crear un sticker*\n\n1. Deja presionada una foto\n2. Dale Responder\n3. Escribe: .s" }, { quoted: m })
     }
-    return n
-  }
-
-  let target = quotedMsg ? unwrap(quotedMsg) : unwrap(msg.message)
-  let isImage = !!target?.imageMessage
-  let isVideo = !!target?.videoMessage
-
-  if (!isImage && !isVideo) {
-    return conn.sendMessage(chatId, { text: "⚠️ *Responde a una imagen o video para crear un sticker*" }, { quoted: msg })
   }
 
   try {
-    // Bajamos el media con la función que tenga tu bot, la que exista
-    let buffer = null
+    let media = null
 
-    // Intentamos con downloadMediaMessage que es la más común
-    if (conn.downloadMediaMessage) {
+    // FORMA 1: La que sí usa tu bot
+    if (typeof q.download === 'function') {
       try {
-        let quoted = ctx?.quotedMessage ? { key: { remoteJid: chatId, id: ctx.stanzaId, participant: ctx.participant }, message: quotedMsg } : msg
-        buffer = await conn.downloadMediaMessage(quoted)
-      } catch {}
-    }
-    // Si no, con downloadContentFromMessage
-    if (!buffer && conn.downloadContentFromMessage) {
-      let node = isImage ? target.imageMessage : target.videoMessage
-      let stream = await conn.downloadContentFromMessage(node, isImage ? "image" : "video")
-      let chunks = []
-      for await (let chunk of stream) chunks.push(chunk)
-      buffer = Buffer.concat(chunks)
+        media = await q.download()
+        console.log("STICKER download() OK, tamaño:", media?.length)
+      } catch (e) {
+        console.log("STICKER download() falló:", e.message)
+      }
     }
 
-    if (!buffer) throw new Error("No pude bajar la imagen")
+    // FORMA 2: Si la 1 falla, Baileys crudo
+    if (!media || !media.length) {
+      try {
+        let ctx = m.message?.extendedTextMessage?.contextInfo
+        let quotedObj = {
+          key: { remoteJid: chatId, id: ctx?.stanzaId, participant: ctx?.participant, fromMe: false },
+          message: ctx?.quotedMessage
+        }
+        if (conn.downloadMediaMessage) media = await conn.downloadMediaMessage(quotedObj)
+      } catch (e) {
+        console.log("STICKER fallback falló:", e.message)
+      }
+    }
 
-    // WhatsApp acepta el buffer directo como sticker, sin ffmpeg ni webpmux
-    // Le ponemos packname con tu nombre
-    await conn.sendMessage(chatId, {
-      sticker: buffer,
-      ...global.rcanal
-    }, { quoted: msg })
+    if (!media || !media.length) {
+      return conn.sendMessage(chatId, { text: `❌ ${BOT_NAME} - No pude bajar la imagen.\n\nPrueba reenviando la foto y respondiéndola de nuevo, que no sea de una sola vista.` }, { quoted: m })
+    }
 
-    try {
-      await conn.sendMessage(chatId, { react: { text: "✅", key: msg.key } })
-    } catch {}
+    // Si es video, solo mandamos los primeros segundos como sticker
+    await conn.sendMessage(chatId, { sticker: media }, { quoted: m })
+    try { await conn.sendMessage(chatId, { react: { text: "✅", key: m.key } }) } catch {}
 
   } catch (e) {
-    console.log("STICKER ERROR:", e.message)
-    await conn.sendMessage(chatId, { text: `❌ ${BOT_NAME} - Hubo un error al crear el sticker.\n${e.message}` }, { quoted: msg })
-    try {
-      await conn.sendMessage(chatId, { react: { text: "❌", key: msg.key } })
-    } catch {}
+    console.log("STICKER ERROR REAL:", e)
+    await conn.sendMessage(chatId, { text: `❌ ${BOT_NAME} - Hubo un error al crear el sticker.\n${e.message}` }, { quoted: m })
   }
 }
 
