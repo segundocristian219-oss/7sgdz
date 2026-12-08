@@ -1,14 +1,16 @@
 import axios from "axios"
 
+const BOT_NAME = "Angel Bot • Michelle"
+
 const handler = async (msg, { conn, args }) => {
   const chatId = msg.key.remoteJid
   const query = args.join(" ").trim()
-  if (!query) return conn.sendMessage(chatId, { text: "Usa: .spotify mientras duermes junior h" }, { quoted: msg })
+  if (!query) return conn.sendMessage(chatId, { text: `🎧 ${BOT_NAME}\n\nUsa: .spotify mientras duermes junior h` }, { quoted: msg })
 
-  await conn.sendMessage(chatId, { text: "🔍 Buscando canción completa..." }, { quoted: msg })
+  await conn.sendMessage(chatId, { text: `🔍 ${BOT_NAME} buscando canción completa...` }, { quoted: msg })
 
   try {
-    // 1. BUSCAMOS EN DEEZER
+    // 1. BUSCAMOS EN DEEZER PARA SABER CUÁL ES LA BUENA
     const search = await axios.get(`https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=5`, { timeout: 15000 })
     if (!search.data.data?.length) throw new Error("No encontré nada")
 
@@ -29,32 +31,28 @@ const handler = async (msg, { conn, args }) => {
 
     await conn.sendMessage(chatId, {
       image: { url: r.album.cover_big },
-      caption: `🎧 *${r.title}*\n👤 ${r.artist.name}\n💿 ${r.album.title}\n\n⏳ Bajando completa...`
+      caption: `🎧 *${r.title}*\n👤 ${r.artist.name}\n💿 ${r.album.title}\n\n🤖 ${BOT_NAME}\n⏳ Bajando canción completa...`
     }, { quoted: msg })
 
-    // 2. IMPORTAMOS LAS LIBRERÍAS ADENTRO, PARA QUE SI FALTAN, TE AVISE Y NO SE MUERA EL COMANDO
+    // 2. IMPORTAMOS ADENTRO PARA QUE NO SE MUERA EL COMANDO SI FALTA ALGO
     let yts, ytdl
     try {
       yts = (await import("yt-search")).default
       ytdl = (await import("@distube/ytdl-core")).default
     } catch (e) {
-      console.log("FALTAN LIBRERIAS:", e.message)
-      return conn.sendMessage(chatId, { text: `❌ Te faltan las librerías, pon en la terminal:\n\nnpm install yt-search @distube/ytdl-core\n\nY luego reinicia el bot. Mientras tanto te mando el preview:` }, { quoted: msg })
+      return conn.sendMessage(chatId, { text: `❌ ${BOT_NAME} - Faltan librerías, reinicia el bot para que se instalen solas.` }, { quoted: msg })
     }
 
     const yt = await yts(tituloFinal)
     const video = yt.videos[0]
     if (!video) throw new Error("No encontré video en YouTube")
-    console.log("YT:", video.url)
 
     const info = await ytdl.getInfo(video.url)
     const format = ytdl.chooseFormat(info.formats, { quality: "lowestaudio", filter: "audioonly" })
     if (!format?.url) throw new Error("YouTube no dio audio")
 
     const dl = await axios.get(format.url, { responseType: "arraybuffer", timeout: 90000, headers: { "User-Agent": "Mozilla/5.0" } })
-    console.log("Audio bytes:", dl.data.byteLength)
-
-    if (dl.data.byteLength < 100000) throw new Error("Audio muy pequeño, YouTube bloqueó")
+    if (dl.data.byteLength < 100000) throw new Error("Audio muy pequeño")
 
     await conn.sendMessage(chatId, {
       audio: Buffer.from(dl.data),
@@ -64,8 +62,7 @@ const handler = async (msg, { conn, args }) => {
     }, { quoted: msg })
 
   } catch (e) {
-    console.log("SPOTIFY ERROR:", e.message)
-    await conn.sendMessage(chatId, { text: `❌ Error: ${e.message}` }, { quoted: msg })
+    await conn.sendMessage(chatId, { text: `❌ ${BOT_NAME} Error: ${e.message}` }, { quoted: msg })
   }
 }
 
