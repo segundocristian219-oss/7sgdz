@@ -1,5 +1,7 @@
-import axios from "axios"
 import yts from "yt-search"
+import { exec } from "child_process"
+import fs from "fs"
+import path from "path"
 
 const handler = async (msg, { conn, args }) => {
   const chatId = msg.key.remoteJid
@@ -12,47 +14,27 @@ const handler = async (msg, { conn, args }) => {
     const v = s.videos[0]
     if (!v) return conn.sendMessage(chatId, { text: "No encontré nada" }, { quoted: msg })
 
-    await conn.sendMessage(chatId, { text: `Encontré: ${v.title}\nDescargando con Cobalt...` }, { quoted: msg })
+    await conn.sendMessage(chatId, { text: `Encontré: ${v.title}\nBajando con yt-dlp... (puede tardar 15-30 seg)` }, { quoted: msg })
 
-    // Instancias de Cobalt que SÍ jalan - si una da 404, prueba la siguiente
-    const instances = [
-      "https://co.wuk.sh/api/json",
-      "https://cobalt-api.kwiatekmiki.com/api/json",
-      "https://api.cobalt.tools/api/json",
-    ]
+    const fileName = `play_${Date.now()}.mp3`
+    const filePath = path.join(process.cwd(), fileName)
 
-    let audioUrl = null
-    let ultimoError = ""
+    // Baja solo el audio, sin video, para que sea rápido
+    const cmd = `./yt-dlp -x --audio-format mp3 --audio-quality 5 --no-playlist --max-filesize 20M -o "${filePath}" "${v.url}"`
 
-    for (const api of instances) {
-      try {
-        console.log("[play] Probando Cobalt:", api)
-        const res = await axios.post(api, {
-          url: v.url,
-          downloadMode: "audio",
-          audioFormat: "mp3",
-          filenameStyle: "pretty",
-        }, {
-          headers: { "Accept": "application/json", "Content-Type": "application/json" },
-          timeout: 25000
-        })
-        console.log("[play] Cobalt respondió:", JSON.stringify(res.data).slice(0, 300))
-        audioUrl = res.data?.url
-        if (audioUrl) break
-      } catch (e) {
-        ultimoError = e.message
-        console.log("[play] Cobalt falló:", api, e.message, "- sigo con la siguiente")
-        continue
-      }
-    }
+    await new Promise((resolve, reject) => {
+      exec(cmd, { timeout: 90000 }, (err) => err ? reject(err) : resolve())
+    })
 
-    if (!audioUrl) throw new Error("Cobalt 404 / falló en las 3 instancias: " + ultimoError)
+    if (!fs.existsSync(filePath)) throw new Error("yt-dlp no creó el archivo")
 
-    const dl = await axios.get(audioUrl, { responseType: "arraybuffer", timeout: 90000, headers: { "User-Agent": "Mozilla/5.0" } })
-    await conn.sendMessage(chatId, { audio: Buffer.from(dl.data), mimetype: "audio/mpeg", fileName: `${v.title.slice(0,50)}.mp3` }, { quoted: msg })
+    const buffer = fs.readFileSync(filePath)
+    fs.unlinkSync(filePath)
+
+    await conn.sendMessage(chatId, { audio: buffer, mimetype: "audio/mpeg", fileName: `${v.title.slice(0,50)}.mp3` }, { quoted: msg })
 
   } catch (e) {
-    await conn.sendMessage(chatId, { text: "❌ Error real: " + e.message }, { quoted: msg })
+    await conn.sendMessage(chatId, { text: "❌ Error real: " + e.message.slice(0, 400) }, { quoted: msg })
   }
 }
 
