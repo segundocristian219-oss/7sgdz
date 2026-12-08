@@ -14,23 +14,41 @@ const handler = async (msg, { conn, args }) => {
 
     await conn.sendMessage(chatId, { text: `Encontré: ${v.title}\nDescargando con Cobalt...` }, { quoted: msg })
 
-    // Cobalt - gratis, sin key
-    const cob = await axios.post("https://api.cobalt.tools/api/json", {
-      url: v.url,
-      downloadMode: "audio",
-      filenameStyle: "pretty",
-      audioFormat: "mp3"
-    }, {
-      headers: { "Content-Type": "application/json", "Accept": "application/json" },
-      timeout: 30000
-    })
+    // Instancias de Cobalt que SÍ jalan - si una da 404, prueba la siguiente
+    const instances = [
+      "https://co.wuk.sh/api/json",
+      "https://cobalt-api.kwiatekmiki.com/api/json",
+      "https://api.cobalt.tools/api/json",
+    ]
 
-    console.log("Cobalt respondió:", JSON.stringify(cob.data).slice(0, 400))
+    let audioUrl = null
+    let ultimoError = ""
 
-    const audioUrl = cob.data?.url
-    if (!audioUrl) throw new Error("Cobalt no devolvió link: " + JSON.stringify(cob.data).slice(0, 200))
+    for (const api of instances) {
+      try {
+        console.log("[play] Probando Cobalt:", api)
+        const res = await axios.post(api, {
+          url: v.url,
+          downloadMode: "audio",
+          audioFormat: "mp3",
+          filenameStyle: "pretty",
+        }, {
+          headers: { "Accept": "application/json", "Content-Type": "application/json" },
+          timeout: 25000
+        })
+        console.log("[play] Cobalt respondió:", JSON.stringify(res.data).slice(0, 300))
+        audioUrl = res.data?.url
+        if (audioUrl) break
+      } catch (e) {
+        ultimoError = e.message
+        console.log("[play] Cobalt falló:", api, e.message, "- sigo con la siguiente")
+        continue
+      }
+    }
 
-    const dl = await axios.get(audioUrl, { responseType: "arraybuffer", timeout: 90000 })
+    if (!audioUrl) throw new Error("Cobalt 404 / falló en las 3 instancias: " + ultimoError)
+
+    const dl = await axios.get(audioUrl, { responseType: "arraybuffer", timeout: 90000, headers: { "User-Agent": "Mozilla/5.0" } })
     await conn.sendMessage(chatId, { audio: Buffer.from(dl.data), mimetype: "audio/mpeg", fileName: `${v.title.slice(0,50)}.mp3` }, { quoted: msg })
 
   } catch (e) {
