@@ -1,61 +1,50 @@
 const BOT_NAME = "Angel Bot • Michelle"
 
+let sharp = null
+try { sharp = (await import('sharp')).default } catch (e) { console.log("SHARP no instalado:", e.message) }
+
 let handler = async (m, { conn }) => {
   const chatId = m.chat || m.key?.remoteJid
-
   try { await conn.sendMessage(chatId, { react: { text: "⏳", key: m.key } }) } catch {}
 
-  // 👇 AQUÍ ESTÁ LA CLAVE: tu bot usa m.quoted, no contextInfo crudo
   let q = m.quoted || m
-  console.log("STICKER DEBUG mtype:", q?.mtype, "tiene download:", typeof q?.download)
-
-  if (!q || (q.mtype !== 'imageMessage' && q.mtype !== 'videoMessage' && q.mtype !== 'stickerMessage')) {
-    // Si no es citado, checamos si la imagen viene en el mismo mensaje
-    if (m.mtype === 'imageMessage' || m.mtype === 'videoMessage') {
-      q = m
-    } else {
-      return conn.sendMessage(chatId, { text: "⚠️ *Responde a una imagen o video para crear un sticker*\n\n1. Deja presionada una foto\n2. Dale Responder\n3. Escribe: .s" }, { quoted: m })
-    }
+  if (!q || (q.mtype !== 'imageMessage' && q.mtype !== 'videoMessage')) {
+    if (m.mtype === 'imageMessage' || m.mtype === 'videoMessage') q = m
+    else return conn.sendMessage(chatId, { text: "⚠️ *Responde a una imagen o video para crear un sticker*" }, { quoted: m })
   }
 
   try {
     let media = null
-
-    // FORMA 1: La que sí usa tu bot
     if (typeof q.download === 'function') {
-      try {
-        media = await q.download()
-        console.log("STICKER download() OK, tamaño:", media?.length)
-      } catch (e) {
-        console.log("STICKER download() falló:", e.message)
-      }
+      try { media = await q.download() } catch {}
     }
-
-    // FORMA 2: Si la 1 falla, Baileys crudo
     if (!media || !media.length) {
+      return conn.sendMessage(chatId, { text: `❌ No pude bajar la imagen.` }, { quoted: m })
+    }
+
+    let stickerBuffer = media
+
+    // 👇 AQUÍ ESTÁ LA CLAVE: convertir jpg/png a webp 512x512
+    if (sharp) {
       try {
-        let ctx = m.message?.extendedTextMessage?.contextInfo
-        let quotedObj = {
-          key: { remoteJid: chatId, id: ctx?.stanzaId, participant: ctx?.participant, fromMe: false },
-          message: ctx?.quotedMessage
-        }
-        if (conn.downloadMediaMessage) media = await conn.downloadMediaMessage(quotedObj)
+        stickerBuffer = await sharp(media)
+          .resize(512, 512, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+          .webp({ quality: 80 })
+          .toBuffer()
+        console.log("STICKER convertido a webp, tamaño:", stickerBuffer.length)
       } catch (e) {
-        console.log("STICKER fallback falló:", e.message)
+        console.log("SHARP falló:", e.message)
       }
+    } else {
+      console.log("STICKER sin sharp, va a salir gris")
     }
 
-    if (!media || !media.length) {
-      return conn.sendMessage(chatId, { text: `❌ ${BOT_NAME} - No pude bajar la imagen.\n\nPrueba reenviando la foto y respondiéndola de nuevo, que no sea de una sola vista.` }, { quoted: m })
-    }
-
-    // Si es video, solo mandamos los primeros segundos como sticker
-    await conn.sendMessage(chatId, { sticker: media }, { quoted: m })
+    await conn.sendMessage(chatId, { sticker: stickerBuffer }, { quoted: m })
     try { await conn.sendMessage(chatId, { react: { text: "✅", key: m.key } }) } catch {}
 
   } catch (e) {
-    console.log("STICKER ERROR REAL:", e)
-    await conn.sendMessage(chatId, { text: `❌ ${BOT_NAME} - Hubo un error al crear el sticker.\n${e.message}` }, { quoted: m })
+    console.log("STICKER ERROR:", e)
+    await conn.sendMessage(chatId, { text: `❌ Error: ${e.message}` }, { quoted: m })
   }
 }
 
