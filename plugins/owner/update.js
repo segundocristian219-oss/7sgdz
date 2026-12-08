@@ -1,48 +1,40 @@
-import fs from "fs";
-import path from "path";
-import { exec } from "child_process";
+import { exec } from 'child_process'
 
-const handler = async (msg, { conn }) => {
-  const chatId = msg.key.remoteJid;
+function run(cmd) {
+  return new Promise((resolve) => {
+    exec(cmd, { maxBuffer: 1024 * 1024 * 5 }, (err, stdout, stderr) => {
+      resolve({ err, out: (stdout || '') + (stderr || '') })
+    })
+  })
+}
 
-  const lastRestarterFile = "./lastRestarter.json";
-  if (!fs.existsSync(lastRestarterFile)) {
-    fs.writeFileSync(lastRestarterFile, JSON.stringify({ chatId: "" }, null, 2));
+let handler = async (m, { conn }) => {
+  const chatId = m.chat || m.key?.remoteJid
+
+  await conn.sendMessage(chatId, { text: `⏳ *Actualizando bot...*\n\n1/3 Arreglando package.json...` }, { quoted: m })
+
+  try {
+    // 1. Arregla el package.json que te daba error
+    let r1 = await run('git checkout -- package.json')
+    // 2. Baja los cambios
+    await conn.sendMessage(chatId, { text: `⏳ *Actualizando bot...*\n\n2/3 Bajando actualización...` }, { quoted: m })
+    let r2 = await run('git pull')
+
+    // 3. Instala si hay algo nuevo
+    await conn.sendMessage(chatId, { text: `⏳ *Actualizando bot...*\n\n3/3 Instalando...` }, { quoted: m })
+    let r3 = await run('npm install --omit=dev')
+
+    let log = (r2.out || '').slice(-800) || 'Sin salida'
+    let log2 = (r3.out || '').slice(-500) || ''
+
+    await conn.sendMessage(chatId, { text: `✅ *Actualización terminada*\n\n\`\`\`${log}\`\`\`\n\nReinicia el bot en el panel para aplicar los cambios.` }, { quoted: m })
+
+  } catch (e) {
+    await conn.sendMessage(chatId, { text: `❌ *Error en update:*\n${e.message}` }, { quoted: m })
   }
+}
 
-  exec("git pull", async (error, stdout, stderr) => {
-    if (error) {
-      await conn.sendMessage(chatId, {
-        text: `❌ Error al actualizar: ${error.message}`
-      }, { quoted: msg });
-      return;
-    }
-
-    const output = stdout || stderr;
-    if (output.includes("Already up to date")) {
-      await conn.sendMessage(chatId, {
-        text: `✅ *Ya estás usando la última versión.*`
-      }, { quoted: msg });
-    } else {
-      const mensaje = `✅ *Actualización completada:*\n\n${output.trim()}\n\n🔄 Reiniciando el servidor...`;
-
-      await conn.sendMessage(chatId, {
-        react: { text: "🔄", key: msg.key }
-      });
-
-      await conn.sendMessage(chatId, {
-        text: mensaje
-      }, { quoted: msg });
-
-      fs.writeFileSync(lastRestarterFile, JSON.stringify({ chatId }, null, 2));
-
-      setTimeout(() => process.exit(1), 3000);
-    }
-  });
-};
-
-handler.command = ["carga", "update"];
-handler.help = ['𝖴𝗉𝖽𝖺𝗍𝖾']
-handler.tags = ['𝖮𝖶𝖭𝖤𝖱']
-handler.owner = true
-export default handler;
+handler.help = ['update']
+handler.tags = ['owner']
+handler.command = ['update', 'actualizar']
+export default handler
