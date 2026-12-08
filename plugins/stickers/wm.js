@@ -1,19 +1,24 @@
 import crypto from 'crypto'
-import webp from 'node-webpmux'
+
+const BOT_NAME = "Angel Bot • Michelle"
+
+// Intentamos cargar webpmux, pero si no está instalado, igual jala sin packname
+let webp = null
+try {
+  webp = (await import('node-webpmux')).default
+} catch {}
 
 async function addExif(stickerBuffer, packname = '') {
+  if (!webp) return stickerBuffer
   const img = new webp.Image()
   await img.load(stickerBuffer)
-
   const json = {
     'sticker-pack-id': crypto.randomBytes(32).toString('hex'),
     'sticker-pack-name': packname,
-    'sticker-pack-publisher': '',
-    emojis: ['🔥', '🗣️', '🥺']
+    'sticker-pack-publisher': BOT_NAME,
+    emojis: ['🔥', '💙', '🥺']
   }
-
   const jsonBuf = Buffer.from(JSON.stringify(json), 'utf8')
-
   const exif = Buffer.concat([
     Buffer.from([
       0x49, 0x49, 0x2A, 0x00,
@@ -27,80 +32,72 @@ async function addExif(stickerBuffer, packname = '') {
     ]),
     jsonBuf
   ])
-
   exif.writeUIntLE(jsonBuf.length, 14, 4)
   img.exif = exif
-
-  return img.save(null, {
-    lossless: true,
-    quality: 100
-  })
+  return img.save(null, { lossless: true, quality: 100 })
 }
 
-let handler = async (m, { conn, args = [] }) => {
+let handler = async (m, { conn, args }) => {
+  const chatId = m.chat || m.key?.remoteJid
+
   try {
-    await conn.sendMessage(m.chat, {
-      react: { text: '🕒', key: m.key }
-    })
+    await conn.sendMessage(chatId, { react: { text: "⏳", key: m.key } })
+  } catch {}
 
-    // 👉 MENSAJE OBJETIVO (respondido o propio)
-    let q = m.quoted || m
-
-    // 👉 DETECCIÓN CORRECTA DEL STICKER
-    if (q.mtype !== 'stickerMessage') {
-      return conn.sendMessage(
-        m.chat,
-        { text: '*𝖱𝖾𝗌𝗉𝗈𝗇𝖽𝖾 𝖺 𝗎𝗇 𝖲𝗍𝗂𝖼𝗄𝖾𝗋 𝗉𝖺𝗋𝖺 𝖼𝖺𝗆𝖻𝗂𝖺𝗋 𝖾𝗅 𝖶𝗆*' },
-        { quoted: m }
-      )
+  try {
+    // Sacamos el mensaje citado como lo hace tu bot
+    let ctx = m.message?.extendedTextMessage?.contextInfo
+    let quotedMsg = ctx?.quotedMessage
+    if (!quotedMsg) {
+      return conn.sendMessage(chatId, { text: "*Responde a un Sticker para cambiar el Wm*\n\nEjemplo:\n.wm Mi Pack" }, { quoted: m })
     }
 
-    // 👉 TEXTO DEL PACK
-    const text = args.join(' ').trim()
-    const packname = String(
-      text || m.pushName || 'Usuario'
-    ).trim()
+    // Desenvolvemos viewOnce si viene así
+    let unwrap = (msg) => {
+      let n = msg
+      while (n?.viewOnceMessage?.message || n?.viewOnceMessageV2?.message || n?.ephemeralMessage?.message) {
+        n = n.viewOnceMessage?.message || n.viewOnceMessageV2?.message || n.ephemeralMessage?.message
+      }
+      return n
+    }
+    let target = unwrap(quotedMsg)
+    if (!target?.stickerMessage) {
+      return conn.sendMessage(chatId, { text: "*Responde a un Sticker para cambiar el Wm*" }, { quoted: m })
+    }
 
-    // 👉 DESCARGA SEGURA DEL STICKER
-    if (!q.download) throw 'No se puede descargar el sticker'
-    const media = await q.download()
-    if (!Buffer.isBuffer(media)) throw 'Media inválida'
+    let text = (args?.join(" ") || "").trim()
+    let packname = text || m.pushName || "Usuario"
 
-    // 👉 AÑADIR EXIF
-    let buffer
+    // Bajamos el sticker
+    let media = null
+    if (conn.downloadMediaMessage) {
+      try {
+        let quoted = { key: { remoteJid: chatId, id: ctx.stanzaId, participant: ctx.participant }, message: quotedMsg }
+        media = await conn.downloadMediaMessage(quoted)
+      } catch {}
+    }
+    if (!media && conn.downloadContentFromMessage) {
+      let stream = await conn.downloadContentFromMessage(target.stickerMessage, "sticker")
+      let chunks = []
+      for await (let chunk of stream) chunks.push(chunk)
+      media = Buffer.concat(chunks)
+    }
+    if (!media || !Buffer.isBuffer(media)) throw new Error("No pude bajar el sticker")
+
+    let buffer = await addExif(media, packname)
+
+    await conn.sendMessage(chatId, { sticker: buffer }, { quoted: m })
     try {
-      buffer = await addExif(media, packname)
-    } catch {
-      return conn.sendMessage(
-        m.chat,
-        { text: '❌ Sticker incompatible' },
-        { quoted: m }
-      )
-    }
-
-    // 👉 ENVIAR STICKER NUEVO
-    await conn.sendMessage(
-      m.chat,
-      { sticker: buffer },
-      { quoted: m }
-    )
-
-    await conn.sendMessage(m.chat, {
-      react: { text: '✅', key: m.key }
-    })
+      await conn.sendMessage(chatId, { react: { text: "✅", key: m.key } })
+    } catch {}
 
   } catch (e) {
-    console.error(e)
-    await conn.sendMessage(
-      m.chat,
-      { text: '*𝖮𝖼𝗎𝗋𝗋𝗂ó 𝗎𝗇 𝖾𝗋𝗋𝗈𝗋 𝖺𝗅 𝗉𝗋𝗈𝖼𝖾𝗌𝖺𝗋 𝖾𝗅 𝗌𝗍𝗂𝖼𝗄𝖾𝗋*' },
-      { quoted: m }
-    )
+    console.log("WM ERROR:", e.message)
+    await conn.sendMessage(chatId, { text: "*Ocurrió un error al procesar el sticker*" }, { quoted: m })
   }
 }
 
 handler.help = ['wm <texto>']
 handler.tags = ['sticker']
 handler.command = ['wm', 'robar', 'robarsticker']
-
 export default handler
