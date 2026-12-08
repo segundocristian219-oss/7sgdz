@@ -34,25 +34,48 @@ const handler = async (msg, { conn, args }) => {
       caption: `🎧 *${r.title}*\n👤 ${r.artist.name}\n💿 ${r.album.title}\n\n🤖 ${BOT_NAME}\n⏳ Bajando canción COMPLETA, espera 20 seg...`
     }, { quoted: msg })
 
-    // 2. BAJAMOS LA COMPLETA DE YOUTUBE
-    let yts, ytdl
+    // 2. BUSCAMOS EL VIDEO EN YOUTUBE CON YT-SEARCH (esto sí jala, no es ytdl)
+    let yts
     try {
       yts = (await import("yt-search")).default
-      ytdl = (await import("@distube/ytdl-core")).default
-    } catch (e) {
-      return conn.sendMessage(chatId, { text: `❌ ${BOT_NAME} - Todavía no se instala ytdl, reinicia el bot otra vez para que se instale.` }, { quoted: msg })
+    } catch {
+      throw new Error("Falta yt-search, reinicia el bot")
     }
 
     const yt = await yts(tituloFinal)
     const video = yt.videos[0]
     if (!video) throw new Error("No encontré video en YouTube")
+    console.log("YT:", video.url)
 
-    const info = await ytdl.getInfo(video.url)
-    const format = ytdl.chooseFormat(info.formats, { quality: "lowestaudio", filter: "audioonly" })
-    if (!format?.url) throw new Error("YouTube no dio audio")
+    // 3. BAJAMOS CON COBALT, NO CON YTDL - COBALT SÍ PASA EL "NOT A BOT"
+    let audioUrl = null
+    try {
+      const cobalt = await axios.post("https://api.cobalt.tools", {
+        url: video.url,
+        isAudioOnly: true,
+        aFormat: "mp3"
+      }, {
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        timeout: 60000
+      })
+      audioUrl = cobalt.data?.url
+      console.log("Cobalt:", audioUrl ? "OK" : cobalt.data)
+    } catch (e) { console.log("Cobalt falló:", e.message) }
 
-    const dl = await axios.get(format.url, { responseType: "arraybuffer", timeout: 90000, headers: { "User-Agent": "Mozilla/5.0" } })
-    if (dl.data.byteLength < 100000) throw new Error("Audio muy pequeño")
+    // Si Cobalt falla, intentamos con otra API que también pasa el bloqueo
+    if (!audioUrl) {
+      try {
+        const alt = await axios.get(`https://api.zenzxz.my.id/api/download/ytmp3?url=${encodeURIComponent(video.url)}`, { timeout: 60000 })
+        audioUrl = alt.data?.result?.download || alt.data?.download || alt.data?.url
+        console.log("API alt:", audioUrl ? "OK" : "falló")
+      } catch (e) { console.log("API alt falló:", e.message) }
+    }
+
+    if (!audioUrl) throw new Error("YouTube sigue bloqueando, intenta en 1 min")
+
+    // 4. MANDAMOS EL AUDIO COMPLETO
+    const dl = await axios.get(audioUrl, { responseType: "arraybuffer", timeout: 90000, headers: { "User-Agent": "Mozilla/5.0" } })
+    console.log("Audio bytes:", dl.data.byteLength)
 
     await conn.sendMessage(chatId, {
       audio: Buffer.from(dl.data),
