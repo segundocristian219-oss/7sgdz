@@ -2,35 +2,24 @@ import { exec } from 'child_process'
 
 function run(cmd) {
   return new Promise((resolve) => {
-    exec(cmd, { maxBuffer: 1024 * 1024 * 5 }, (err, stdout, stderr) => {
-      resolve({ err, out: (stdout || '') + (stderr || '') })
+    exec(cmd, { cwd: process.cwd(), maxBuffer: 1024 * 1024 * 5 }, (err, stdout, stderr) => {
+      resolve({ out: (stdout || '') + (stderr || '') })
     })
   })
 }
 
 let handler = async (m, { conn }) => {
   const chatId = m.chat || m.key?.remoteJid
-
-  await conn.sendMessage(chatId, { text: `⏳ *Actualizando bot...*\n\n1/3 Arreglando package.json...` }, { quoted: m })
-
+  await conn.sendMessage(chatId, { text: `⏳ *Actualizando...* Borrando cambios locales de package.json` }, { quoted: m })
   try {
-    // 1. Arregla el package.json que te daba error
-    let r1 = await run('git checkout -- package.json')
-    // 2. Baja los cambios
-    await conn.sendMessage(chatId, { text: `⏳ *Actualizando bot...*\n\n2/3 Bajando actualización...` }, { quoted: m })
-    let r2 = await run('git pull')
+    // Esto sí lo borra a fuerza, el checkout solo no bastaba
+    await run('git reset --hard HEAD')
+    await run('git clean -fd package.json')
+    let r = await run('git pull')
 
-    // 3. Instala si hay algo nuevo
-    await conn.sendMessage(chatId, { text: `⏳ *Actualizando bot...*\n\n3/3 Instalando...` }, { quoted: m })
-    let r3 = await run('npm install --omit=dev')
-
-    let log = (r2.out || '').slice(-800) || 'Sin salida'
-    let log2 = (r3.out || '').slice(-500) || ''
-
-    await conn.sendMessage(chatId, { text: `✅ *Actualización terminada*\n\n\`\`\`${log}\`\`\`\n\nReinicia el bot en el panel para aplicar los cambios.` }, { quoted: m })
-
+    await conn.sendMessage(chatId, { text: `✅ *Ya quedó*\n\n\`\`\`${r.out.slice(-800)}\`\`\`\n\nAhora dale Restart morado en el panel.` }, { quoted: m })
   } catch (e) {
-    await conn.sendMessage(chatId, { text: `❌ *Error en update:*\n${e.message}` }, { quoted: m })
+    await conn.sendMessage(chatId, { text: `❌ ${e.message}` }, { quoted: m })
   }
 }
 
