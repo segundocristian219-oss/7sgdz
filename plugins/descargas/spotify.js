@@ -5,18 +5,15 @@ const handler = async (msg, { conn, args }) => {
   const query = args.join(" ").trim()
   if (!query) return conn.sendMessage(chatId, { text: "Usa: .spotify mientras duermes junior h" }, { quoted: msg })
 
-  await conn.sendMessage(chatId, { text: "🔍 Buscando en Spotify..." }, { quoted: msg })
+  await conn.sendMessage(chatId, { text: "🔍 Buscando canción completa..." }, { quoted: msg })
 
   try {
-    // 1. BUSCAMOS EN DEEZER, NO EN ITUNES
-    // Deezer busca por título + artista y te da la original
-    const { data } = await axios.get(`https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=10`, { timeout: 15000 })
-    if (!data.data?.length) throw new Error("No encontré nada")
-
-    // 2. ESCOGEMOS LA QUE MÁS SE PARECE
-    // Ahora el puntaje es más estricto: si no tiene el artista que pediste, no la agarra
+    // 1. BUSCAMOS EN DEEZER PARA ENCONTRAR LA QUE ES (esto ya te funcionó)
+    const search = await axios.get(`https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=5`, { timeout: 15000 })
+    if (!search.data.data?.length) throw new Error("No encontré nada")
+    
     const q = query.toLowerCase().split(" ").filter(w => w.length > 2)
-    const mejores = data.data.map(r => {
+    const mejores = search.data.data.map(r => {
       let puntos = 0
       const titulo = (r.title || "").toLowerCase()
       const artista = (r.artist?.name || "").toLowerCase()
@@ -24,30 +21,43 @@ const handler = async (msg, { conn, args }) => {
         if (titulo.includes(p)) puntos += 4
         if (artista.includes(p)) puntos += 4
       }
-      // Bonus si el título es casi exacto
-      if (titulo === query.toLowerCase()) puntos += 20
       return { r, puntos }
     }).sort((a, b) => b.puntos - a.puntos)
 
     const r = mejores[0].r
-    console.log("SPOTIFY Deezer eligió:", r.title, "-", r.artist.name, "Puntos:", mejores[0].puntos)
+    const tituloFinal = `${r.title} ${r.artist.name}`
+    console.log("SPOTIFY buscando completa:", tituloFinal)
 
-    // 3. MANDAMOS CARÁTULA
     await conn.sendMessage(chatId, {
-      image: { url: r.album.cover_big || r.album.cover_xl },
-      caption: `🎧 *${r.title}*\n👤 ${r.artist.name}\n💿 ${r.album.title}\n\n▶️ Escúchala en Spotify:\nhttps://open.spotify.com/search/${encodeURIComponent(r.title + " " + r.artist.name)}`
+      image: { url: r.album.cover_big },
+      caption: `🎧 *${r.title}*\n👤 ${r.artist.name}\n💿 ${r.album.title}\n\n⏳ Bajando canción completa, espera un poco...`
     }, { quoted: msg })
 
-    // 4. MANDAMOS AUDIO DE 30 SEG
-    if (!r.preview) {
-      return conn.sendMessage(chatId, { text: "⚠️ No tiene preview." }, { quoted: msg })
+    // 2. BUSCAMOS EL ID DE SPOTIFY PARA BAJARLA COMPLETA
+    let audioUrl = null
+    try {
+      const spSearch = await axios.get(`https://api.spotifydown.com/search?query=${encodeURIComponent(tituloFinal)}`, { timeout: 20000 })
+      const track = spSearch.data?.data?.[0] || spSearch.data?.results?.[0]
+      if (track?.id) {
+        const dlRes = await axios.get(`https://api.spotifydown.com/download?id=${track.id}`, { timeout: 30000 })
+        audioUrl = dlRes.data?.data?.downloadLink || dlRes.data?.link
+      }
+    } catch (e) { console.log("SpotifyDown falló:", e.message) }
+
+    // 3. SI SPOTIFYDOWN FALLA, USAMOS EL PREVIEW DE 30 SEG COMO RESPALDO
+    if (!audioUrl) {
+      await conn.sendMessage(chatId, { text: "⚠️ No pude bajar la completa, te mando el preview de 30 seg." }, { quoted: msg })
+      audioUrl = r.preview
     }
 
-    const dl = await axios.get(r.preview, { responseType: "arraybuffer", timeout: 30000 })
+    // 4. MANDAMOS EL AUDIO COMPLETO
+    const dl = await axios.get(audioUrl, { responseType: "arraybuffer", timeout: 90000 })
+    console.log("Audio bytes:", dl.data.byteLength, "≈", (dl.data.byteLength / 1024 / 1024).toFixed(2), "MB")
+
     await conn.sendMessage(chatId, {
       audio: Buffer.from(dl.data),
       mimetype: "audio/mpeg",
-      fileName: `${r.title}.mp3`,
+      fileName: `${r.title} - ${r.artist.name}.mp3`,
       ptt: false
     }, { quoted: msg })
 
