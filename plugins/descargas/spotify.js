@@ -1,7 +1,14 @@
-const handler = async (msg, { conn }) => {
-  await conn.sendMessage(msg.key.remoteJid, { text: "✅ SPOTIFY SI CARGA" }, { quoted: msg })
+import axios from "axios"
+
+function limpiar(t = "") {
+  return t.replace(/[\\/:*?"<>|]/g, "").replace(/\s+/g, " ").trim().slice(0, 60) || "spotify"
 }
-handler.command = ["spotify"]
-handler.help = ["spotify"]
-handler.tags = ["descargas"]
-export default handler
+
+function puntaje(query, trackName, artistName) {
+  const q = query.toLowerCase().split(" ").filter(w => w.length > 2)
+  const titulo = (trackName || "").toLowerCase()
+  const artista = (artistName || "").toLowerCase()
+  let puntos = 0
+  for (const palabra of q) {
+    if (titulo.includes(palabra)) puntos += 3
+    if (artista.includes(palabra)) puntos += 
