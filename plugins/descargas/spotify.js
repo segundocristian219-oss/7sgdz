@@ -8,7 +8,6 @@ const handler = async (msg, { conn, args }) => {
   await conn.sendMessage(chatId, { text: `🔍 ${BOT_NAME} buscando...` }, { quoted: msg })
 
   try {
-    // 1. BUSCAMOS EN DEEZER CON FETCH NATIVO, SIN AXIOS
     const res = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=5`)
     const data = await res.json()
     if (!data.data?.length) throw new Error("No encontré nada")
@@ -20,7 +19,6 @@ const handler = async (msg, { conn, args }) => {
       caption: `🎧 *${r.title}*\n👤 ${r.artist.name}\n💿 ${r.album.title}\n\n🤖 ${BOT_NAME}`
     }, { quoted: msg })
 
-    // 2. BAJAMOS EL PREVIEW CON FETCH NATIVO
     const audioRes = await fetch(r.preview)
     const buffer = Buffer.from(await audioRes.arrayBuffer())
 
