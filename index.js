@@ -164,6 +164,44 @@ async function reloadHandler(restart) {
   conn.ev.on('messages.upsert', conn.handler)
   conn.ev.on('connection.update', conn.connectionUpdate)
   conn.ev.on('creds.update', conn.credsUpdate)
+  conn.ev.on('group-participants.update', async (update) => {
+  try {
+    const chatId = update.id
+    const action = update.action
+    console.log("WELCOME INDEX:", action, chatId, update.participants)
+    if (action !== 'add' && action !== 'remove' && action !== 'leave') return
+
+    if (!global.db) global.db = { data: { chats: {} } }
+    if (!global.db.data.chats) global.db.data.chats = {}
+    if (!global.db.data.chats[chatId]) global.db.data.chats[chatId] = { welcome: true }
+    let chat = global.db.data.chats[chatId]
+    if (chat.welcome === false) {
+      console.log("WELCOME en OFF en", chatId)
+      return
+    }
+
+    let meta = await conn.groupMetadata(chatId).catch(() => null)
+    let groupName = meta?.subject || "Grupo"
+
+    for (let jid of update.participants) {
+      let user = `@${jid.split('@')[0]}`
+      let text = action === 'add'
+        ? `» POR FIN LLEGAS\n» ${groupName}\n» ${user}\n» lee la descripcion\n\n» Siéntete como en tu casa`
+        : `*——————————————*\n*${user}*\n*TU AUSENCIA FUE COMO UN QLO*\n*CON OLOR A MRD* 😈\n*——————————————*`
+
+      try {
+        let pic = await conn.profilePictureUrl(jid, 'image').catch(() => null)
+        if (pic) {
+          await conn.sendMessage(chatId, { image: { url: pic }, caption: text, mentions: [jid] })
+          continue
+        }
+      } catch {}
+      await conn.sendMessage(chatId, { text, mentions: [jid] })
+    }
+  } catch (e) {
+    console.log("WELCOME INDEX ERROR:", e.message)
+  }
+})
 
   isInit = false
 }
