@@ -1,18 +1,15 @@
 const BOT_NAME = "Angel Bot • Michelle"
 
 let Sticker = null
-try {
-  Sticker = (await import('wa-sticker-formatter')).Sticker
-  console.log("WM formatter cargado OK")
-} catch (e) {
-  console.log("WM formatter NO instalado:", e.message)
-}
+let sharp = null
+try { Sticker = (await import('wa-sticker-formatter')).Sticker } catch {}
+try { sharp = (await import('sharp')).default } catch {}
 
 let handler = async (m, { conn, args, text }) => {
   const chatId = m.chat || m.key?.remoteJid
   let q = m.quoted || m
   if (!q || q.mtype !== 'stickerMessage') {
-    return conn.sendMessage(chatId, { text: `⚠️ *Responde a un Sticker*\n\n1. Deja presionado un sticker\n2. Dale Responder\n3. Escribe: .wm hrz` }, { quoted: m })
+    return conn.sendMessage(chatId, { text: `⚠️ *Responde a un Sticker*` }, { quoted: m })
   }
   try {
     let raw = (text || args?.join(" ") || m.text || m.body || "").replace(/^\.?wm\s*/i, "").replace(/^\.?robar\s*/i, "").trim()
@@ -20,26 +17,33 @@ let handler = async (m, { conn, args, text }) => {
     console.log("WM PACKNAME FINAL:", packname)
 
     let media = await q.download()
-    if (!media || !media.length) {
-      return conn.sendMessage(chatId, { text: `❌ No pude bajar ese sticker.` }, { quoted: m })
+
+    // 👇 Cambiamos 1 pixel para que WhatsApp lo vea como sticker NUEVO y sí tome el nombre nuevo
+    let changed = media
+    if (sharp) {
+      try {
+        changed = await sharp(media)
+          .resize(511, 511, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+          .webp({ quality: 90 })
+          .toBuffer()
+        console.log("WM imagen modificada para que sea nueva")
+      } catch (e) { console.log("WM sharp falló:", e.message) }
     }
 
-    let buffer = media
+    let buffer = changed
     if (Sticker) {
-      // 👇 AQUÍ SÍ CAMBIA EL NOMBRE, con la librería oficial
-      let sticker = new Sticker(media, {
+      let sticker = new Sticker(changed, {
         pack: packname,
         author: BOT_NAME,
         type: 'full',
-        quality: 80
+        quality: 90
       })
       buffer = await sticker.toBuffer()
-      console.log("WM con formatter, nuevo tamaño:", buffer.length)
-    } else {
-      console.log("WM sin formatter, mando sin nombre")
     }
 
     await conn.sendMessage(chatId, { sticker: buffer }, { quoted: m })
+    await conn.sendMessage(chatId, { text: `✅ Listo, pack cambiado a: *${packname}*\n\nAhora borra el sticker viejo de tus favoritos y guarda este nuevo. Deja presionado este sticker nuevo -> Ver pack, ahí sí debe salir *${packname}*` }, { quoted: m })
+
   } catch (e) {
     console.log("WM ERROR:", e)
     await conn.sendMessage(chatId, { text: `❌ Error: ${e.message}` }, { quoted: m })
