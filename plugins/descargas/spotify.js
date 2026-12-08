@@ -34,54 +34,45 @@ const handler = async (msg, { conn, args }) => {
       caption: `🎧 *${r.title}*\n👤 ${r.artist.name}\n💿 ${r.album.title}\n\n🤖 ${BOT_NAME}\n⏳ Bajando canción COMPLETA, espera 20 seg...`
     }, { quoted: msg })
 
-    // 2. BUSCAMOS EL VIDEO EN YOUTUBE
+    // 2. BUSCAMOS EL VIDEO EN YOUTUBE SOLO PARA SACAR EL LINK, NO PARA BAJARLO
     const yts = (await import("yt-search")).default
     const yt = await yts(tituloFinal)
     const video = yt.videos[0]
-    if (!video) throw new Error("No encontré video")
-    console.log("YT:", video.url)
+    if (!video) throw new Error("No encontré video en YouTube")
 
+    // 3. BAJAMOS CON COBALT, NO CON YTDL NI ESPEJOS
+    // Cobalt tiene sus propios servidores, no usa espejos de YouTube
     let audioUrl = null
-
-    // MÉTODO 1 - COBALT, NO USA YTDL, USA SUS PROPIOS SERVIDORES
     try {
-      const c = await axios.post("https://api.cobalt.tools", {
+      const cobalt = await axios.post("https://api.cobalt.tools", {
         url: video.url,
         isAudioOnly: true,
         aFormat: "mp3"
-      }, { headers: { "Content-Type": "application/json", "Accept": "application/json" }, timeout: 60000 })
-      audioUrl = c.data?.url
-      console.log("Cobalt:", audioUrl ? "OK" : "falló")
+      }, {
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        timeout: 60000
+      })
+      audioUrl = cobalt.data?.url
+      console.log("Cobalt:", audioUrl ? "OK" : "falló - " + JSON.stringify(cobalt.data).slice(0,200))
     } catch (e) { console.log("Cobalt falló:", e.message) }
 
-    // MÉTODO 2 - PIPED, ESPEJO DE YOUTUBE SIN BLOQUEO
+    // 4. SI COBALT FALLA, USAMOS SPOTIFYDOWN COMO RESPALDO, NO YOUTUBE
     if (!audioUrl) {
       try {
-        const videoId = video.videoId
-        const p = await axios.get(`https://piped.video/api/streams/${videoId}`, { timeout: 60000 })
-        // Buscamos el audio más liviano
-        const audio = p.data?.audioStreams?.sort((a, b) => a.bitrate - b.bitrate)[0]
-        audioUrl = audio?.url
-        console.log("Piped:", audioUrl ? "OK" : "falló")
-      } catch (e) { console.log("Piped falló:", e.message) }
+        const spSearch = await axios.get(`https://api.spotifydown.com/search?query=${encodeURIComponent(tituloFinal)}`, { timeout: 20000 })
+        const track = spSearch.data?.data?.[0]
+        if (track?.id) {
+          const dl = await axios.get(`https://api.spotifydown.com/download?id=${track.id}`, { timeout: 30000 })
+          audioUrl = dl.data?.data?.downloadLink || dl.data?.link
+        }
+        console.log("SpotifyDown:", audioUrl ? "OK" : "falló")
+      } catch (e) { console.log("SpotifyDown falló:", e.message) }
     }
 
-    // MÉTODO 3 - INVIDIOUS, OTRO ESPEJO
-    if (!audioUrl) {
-      try {
-        const videoId = video.videoId
-        const inv = await axios.get(`https://inv.nadeko.net/api/v1/videos/${videoId}`, { timeout: 60000 })
-        const adaptive = inv.data?.adaptiveFormats?.find(f => f.type?.startsWith("audio"))
-        audioUrl = adaptive?.url
-        console.log("Invidious:", audioUrl ? "OK" : "falló")
-      } catch (e) { console.log("Invidious falló:", e.message) }
-    }
+    if (!audioUrl) throw new Error("Cobalt y SpotifyDown están caídos, intenta en 2 min")
 
-    if (!audioUrl) throw new Error("YouTube y sus espejos están bloqueados ahorita, intenta en 5 min")
-
-    // 3. MANDAMOS LA COMPLETA
+    // 5. MANDAMOS LA COMPLETA
     const dl = await axios.get(audioUrl, { responseType: "arraybuffer", timeout: 90000, headers: { "User-Agent": "Mozilla/5.0" } })
-    console.log("Audio final:", (dl.data.byteLength / 1024 / 1024).toFixed(2), "MB")
     if (dl.data.byteLength < 100000) throw new Error("Audio muy pequeño")
 
     await conn.sendMessage(chatId, {
