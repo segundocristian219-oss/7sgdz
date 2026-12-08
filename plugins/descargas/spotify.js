@@ -50,4 +50,23 @@ const handler = async (msg, { conn, args }) => {
     const dl = await axios.get(format.url, { responseType: "arraybuffer", timeout: 90000, headers: { "User-Agent": "Mozilla/5.0" } })
     console.log("Audio final bytes:", dl.data.byteLength, "≈", (dl.data.byteLength / 1024 / 1024).toFixed(2), "MB")
 
-    // Si pesa menos de 100KB es que es un error
+    // Si pesa menos de 100KB es que es un error, no la canción
+    if (dl.data.byteLength < 100000) throw new Error("Audio muy pequeño, YouTube bloqueó la descarga")
+
+    await conn.sendMessage(chatId, {
+      audio: Buffer.from(dl.data),
+      mimetype: "audio/mpeg",
+      fileName: `${r.title} - ${r.artist.name}.mp3`,
+      ptt: false
+    }, { quoted: msg })
+
+  } catch (e) {
+    console.log("SPOTIFY ERROR:", e.message)
+    await conn.sendMessage(chatId, { text: `❌ Error: ${e.message}\n\nSi dice "Status code 410" es YouTube bloqueando, prueba de nuevo en 1 min.` }, { quoted: msg })
+  }
+}
+
+handler.command = ["spotify", "sp"]
+handler.help = ["spotify"]
+handler.tags = ["descargas"]
+export default handler
