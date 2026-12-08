@@ -12,49 +12,26 @@ const handler = async (msg, { conn, args }) => {
     const v = s.videos[0]
     if (!v) return conn.sendMessage(chatId, { text: "No encontré nada" }, { quoted: msg })
 
-    await conn.sendMessage(chatId, { text: `Encontré: ${v.title}\nIntentando bajar con Cobalt...` }, { quoted: msg })
+    await conn.sendMessage(chatId, { text: `Encontré: ${v.title}\nDescargando con Cobalt...` }, { quoted: msg })
 
-    let buffer = null
+    // Cobalt - gratis, sin key
+    const cob = await axios.post("https://api.cobalt.tools/api/json", {
+      url: v.url,
+      downloadMode: "audio",
+      filenameStyle: "pretty",
+      audioFormat: "mp3"
+    }, {
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      timeout: 30000
+    })
 
-    // 1. COBALT - la buena, no necesita key
-    try {
-      const cobalt = await axios.post("https://api.cobalt.tools/api/json",
-        { url: v.url, downloadMode: "audio", filenameStyle: "pretty" },
-        { headers: { "Content-Type": "application/json", "Accept": "application/json" }, timeout: 30000 }
-      )
-      const audioUrl = cobalt.data?.url
-      if (audioUrl) {
-        const dl = await axios.get(audioUrl, { responseType: "arraybuffer", timeout: 90000 })
-        if (dl.data?.byteLength > 1000) buffer = Buffer.from(dl.data)
-      }
-    } catch (e) { console.log("Cobalt falló:", e.message) }
+    console.log("Cobalt respondió:", JSON.stringify(cob.data).slice(0, 400))
 
-    // 2. RESPALDO - solo si Cobalt falla
-    if (!buffer) {
-      const apis = [
-        `https://api.siputzx.my.id/api/d/ytmp3?url=${encodeURIComponent(v.url)}`,
-        `https://api.nekorinn.my.id/downloader/ytmp3?url=${encodeURIComponent(v.url)}`,
-      ]
-      for (const api of apis) {
-        try {
-          const res = await axios.get(api, { timeout: 20000 })
-          const d = res.data
-          const audioUrl = d?.result?.url || d?.data?.url || d?.url || d?.result?.download?.url
-          if (!audioUrl) continue
-          const dl = await axios.get(audioUrl, { responseType: "arraybuffer", timeout: 90000 })
-          if (dl.data?.byteLength > 1000) { buffer = Buffer.from(dl.data); break }
-        } catch { continue }
-      }
-    }
+    const audioUrl = cob.data?.url
+    if (!audioUrl) throw new Error("Cobalt no devolvió link: " + JSON.stringify(cob.data).slice(0, 200))
 
-    if (!buffer) {
-      // 3. Si todo falla, al menos manda el link para que no se quede en visto
-      return conn.sendMessage(chatId, {
-        text: `❌ YouTube bloqueó la descarga desde este servidor.\n\nPero aquí está la canción:\n🎵 ${v.title}\n🔗 ${v.url}\n\nAbre el link y dale a descargar, en lo que cambio el bot a otro servidor.`
-      }, { quoted: msg })
-    }
-
-    await conn.sendMessage(chatId, { audio: buffer, mimetype: "audio/mpeg", fileName: `${v.title.slice(0,50)}.mp3` }, { quoted: msg })
+    const dl = await axios.get(audioUrl, { responseType: "arraybuffer", timeout: 90000 })
+    await conn.sendMessage(chatId, { audio: Buffer.from(dl.data), mimetype: "audio/mpeg", fileName: `${v.title.slice(0,50)}.mp3` }, { quoted: msg })
 
   } catch (e) {
     await conn.sendMessage(chatId, { text: "❌ Error real: " + e.message }, { quoted: msg })
