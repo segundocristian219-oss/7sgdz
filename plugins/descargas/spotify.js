@@ -1,4 +1,6 @@
 import axios from "axios"
+import yts from "yt-search"
+import ytdl from "@distube/ytdl-core"
 
 const handler = async (msg, { conn, args }) => {
   const chatId = msg.key.remoteJid
@@ -26,67 +28,26 @@ const handler = async (msg, { conn, args }) => {
 
     const r = mejores[0].r
     const tituloFinal = `${r.title} ${r.artist.name}`
-    console.log("Buscando completa YT:", tituloFinal)
+    console.log("Buscando completa YT directo:", tituloFinal)
 
     await conn.sendMessage(chatId, {
       image: { url: r.album.cover_big },
       caption: `🎧 *${r.title}*\n👤 ${r.artist.name}\n💿 ${r.album.title}\n\n⏳ Bajando canción completa, espera 20 seg...`
     }, { quoted: msg })
 
-    // 2. BUSCAMOS EL VIDEO EN YOUTUBE
-    let ytUrl = null
-    try {
-      const ytSearch = await axios.get(`https://api.siputzx.my.id/api/s/youtube?query=${encodeURIComponent(tituloFinal)}`, { timeout: 20000 })
-      const video = ytSearch.data?.data?.[0]
-      if (video?.url) ytUrl = video.url
-      console.log("YT encontrado:", ytUrl)
-    } catch (e) { console.log("YT search falló:", e.message) }
+    // 2. BUSCAMOS EN YOUTUBE DIRECTO, SIN API EXTERNA
+    const yt = await yts(tituloFinal)
+    const video = yt.videos[0]
+    if (!video) throw new Error("No encontré el video en YouTube")
+    console.log("YT directo:", video.title, video.url)
 
-    if (!ytUrl) throw new Error("No encontré el video en YouTube")
+    // 3. BAJAMOS EL AUDIO DIRECTO DE YOUTUBE, SIN API
+    // Escogemos el audio más liviano para que no se trabe en HidenCloud
+    const info = await ytdl.getInfo(video.url)
+    const format = ytdl.chooseFormat(info.formats, { quality: "lowestaudio", filter: "audioonly" })
+    if (!format?.url) throw new Error("No se pudo obtener audio de YouTube")
 
-    // 3. BAJAMOS EL MP3 COMPLETO DE YOUTUBE - PROBAMOS 2 APIS
-    let audioUrl = null
-
-    // API 1
-    try {
-      const d1 = await axios.get(`https://api.siputzx.my.id/api/d/ytmp3?url=${encodeURIComponent(ytUrl)}`, { timeout: 60000 })
-      audioUrl = d1.data?.data?.dl || d1.data?.data?.download || d1.data?.dl
-      console.log("API1 audio:", audioUrl ? "OK" : "falló")
-    } catch (e) { console.log("API1 falló:", e.message) }
-
-    // API 2 por si la 1 falla
-    if (!audioUrl) {
-      try {
-        const d2 = await axios.get(`https://api.vreden.my.id/api/ytmp3?url=${encodeURIComponent(ytUrl)}`, { timeout: 60000 })
-        audioUrl = d2.data?.result?.download?.url || d2.data?.result?.url || d2.data?.download
-        console.log("API2 audio:", audioUrl ? "OK" : "falló")
-      } catch (e) { console.log("API2 falló:", e.message) }
-    }
-
-    // Si las 2 fallan, mandamos preview
-    if (!audioUrl) {
-      await conn.sendMessage(chatId, { text: "⚠️ YouTube no respondió, te mando el preview de 30 seg." }, { quoted: msg })
-      audioUrl = r.preview
-    }
-
-    // 4. MANDAMOS EL AUDIO COMPLETO
-    const dl = await axios.get(audioUrl, { responseType: "arraybuffer", timeout: 90000 })
+    const dl = await axios.get(format.url, { responseType: "arraybuffer", timeout: 90000, headers: { "User-Agent": "Mozilla/5.0" } })
     console.log("Audio final bytes:", dl.data.byteLength, "≈", (dl.data.byteLength / 1024 / 1024).toFixed(2), "MB")
 
-    await conn.sendMessage(chatId, {
-      audio: Buffer.from(dl.data),
-      mimetype: "audio/mpeg",
-      fileName: `${r.title} - ${r.artist.name}.mp3`,
-      ptt: false
-    }, { quoted: msg })
-
-  } catch (e) {
-    console.log("SPOTIFY ERROR:", e.message)
-    await conn.sendMessage(chatId, { text: `❌ Error: ${e.message}` }, { quoted: msg })
-  }
-}
-
-handler.command = ["spotify", "sp"]
-handler.help = ["spotify"]
-handler.tags = ["descargas"]
-export default handler
+    // Si pesa menos de 100KB es que es un error
