@@ -8,10 +8,10 @@ const handler = async (msg, { conn, args }) => {
   await conn.sendMessage(chatId, { text: "🔍 Buscando canción completa..." }, { quoted: msg })
 
   try {
-    // 1. BUSCAMOS EN DEEZER PARA ENCONTRAR LA QUE ES (esto ya te funcionó)
+    // 1. BUSCAMOS EN DEEZER PARA SABER CUÁL ES LA BUENA (esto ya te funcionó)
     const search = await axios.get(`https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=5`, { timeout: 15000 })
     if (!search.data.data?.length) throw new Error("No encontré nada")
-    
+
     const q = query.toLowerCase().split(" ").filter(w => w.length > 2)
     const mejores = search.data.data.map(r => {
       let puntos = 0
@@ -26,33 +26,52 @@ const handler = async (msg, { conn, args }) => {
 
     const r = mejores[0].r
     const tituloFinal = `${r.title} ${r.artist.name}`
-    console.log("SPOTIFY buscando completa:", tituloFinal)
+    console.log("Buscando completa YT:", tituloFinal)
 
     await conn.sendMessage(chatId, {
       image: { url: r.album.cover_big },
-      caption: `🎧 *${r.title}*\n👤 ${r.artist.name}\n💿 ${r.album.title}\n\n⏳ Bajando canción completa, espera un poco...`
+      caption: `🎧 *${r.title}*\n👤 ${r.artist.name}\n💿 ${r.album.title}\n\n⏳ Bajando canción completa, espera 20 seg...`
     }, { quoted: msg })
 
-    // 2. BUSCAMOS EL ID DE SPOTIFY PARA BAJARLA COMPLETA
-    let audioUrl = null
+    // 2. BUSCAMOS EL VIDEO EN YOUTUBE
+    let ytUrl = null
     try {
-      const spSearch = await axios.get(`https://api.spotifydown.com/search?query=${encodeURIComponent(tituloFinal)}`, { timeout: 20000 })
-      const track = spSearch.data?.data?.[0] || spSearch.data?.results?.[0]
-      if (track?.id) {
-        const dlRes = await axios.get(`https://api.spotifydown.com/download?id=${track.id}`, { timeout: 30000 })
-        audioUrl = dlRes.data?.data?.downloadLink || dlRes.data?.link
-      }
-    } catch (e) { console.log("SpotifyDown falló:", e.message) }
+      const ytSearch = await axios.get(`https://api.siputzx.my.id/api/s/youtube?query=${encodeURIComponent(tituloFinal)}`, { timeout: 20000 })
+      const video = ytSearch.data?.data?.[0]
+      if (video?.url) ytUrl = video.url
+      console.log("YT encontrado:", ytUrl)
+    } catch (e) { console.log("YT search falló:", e.message) }
 
-    // 3. SI SPOTIFYDOWN FALLA, USAMOS EL PREVIEW DE 30 SEG COMO RESPALDO
+    if (!ytUrl) throw new Error("No encontré el video en YouTube")
+
+    // 3. BAJAMOS EL MP3 COMPLETO DE YOUTUBE - PROBAMOS 2 APIS
+    let audioUrl = null
+
+    // API 1
+    try {
+      const d1 = await axios.get(`https://api.siputzx.my.id/api/d/ytmp3?url=${encodeURIComponent(ytUrl)}`, { timeout: 60000 })
+      audioUrl = d1.data?.data?.dl || d1.data?.data?.download || d1.data?.dl
+      console.log("API1 audio:", audioUrl ? "OK" : "falló")
+    } catch (e) { console.log("API1 falló:", e.message) }
+
+    // API 2 por si la 1 falla
     if (!audioUrl) {
-      await conn.sendMessage(chatId, { text: "⚠️ No pude bajar la completa, te mando el preview de 30 seg." }, { quoted: msg })
+      try {
+        const d2 = await axios.get(`https://api.vreden.my.id/api/ytmp3?url=${encodeURIComponent(ytUrl)}`, { timeout: 60000 })
+        audioUrl = d2.data?.result?.download?.url || d2.data?.result?.url || d2.data?.download
+        console.log("API2 audio:", audioUrl ? "OK" : "falló")
+      } catch (e) { console.log("API2 falló:", e.message) }
+    }
+
+    // Si las 2 fallan, mandamos preview
+    if (!audioUrl) {
+      await conn.sendMessage(chatId, { text: "⚠️ YouTube no respondió, te mando el preview de 30 seg." }, { quoted: msg })
       audioUrl = r.preview
     }
 
     // 4. MANDAMOS EL AUDIO COMPLETO
     const dl = await axios.get(audioUrl, { responseType: "arraybuffer", timeout: 90000 })
-    console.log("Audio bytes:", dl.data.byteLength, "≈", (dl.data.byteLength / 1024 / 1024).toFixed(2), "MB")
+    console.log("Audio final bytes:", dl.data.byteLength, "≈", (dl.data.byteLength / 1024 / 1024).toFixed(2), "MB")
 
     await conn.sendMessage(chatId, {
       audio: Buffer.from(dl.data),
