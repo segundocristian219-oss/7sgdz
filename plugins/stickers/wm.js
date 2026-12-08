@@ -1,7 +1,6 @@
 import crypto from 'crypto'
 
 function addExifPure(webpBuffer, packname, author) {
-  // Exif que hace que abajo salga "hrz" como en Kirito
   const json = {
     "sticker-pack-id": crypto.randomBytes(32).toString("hex"),
     "sticker-pack-name": packname,
@@ -13,23 +12,37 @@ function addExifPure(webpBuffer, packname, author) {
   const exif = Buffer.concat([exifAttr, jsonBuffer])
   exif.writeUIntLE(jsonBuffer.length, 14, 4)
 
-  // Construimos el chunk EXIF para el WEBP sin librería
-  const exifChunk = Buffer.concat([
-    Buffer.from("EXIF", "ascii"),
-    Buffer.alloc(4),
-    exif
-  ])
+  // Chunk EXIF
+  let exifChunk = Buffer.concat([Buffer.from("EXIF", "ascii"), Buffer.alloc(4), exif])
   exifChunk.writeUInt32LE(exif.length, 4)
-  // Si es impar, se agrega 1 byte de padding
-  let exifChunkFinal = exifChunk
-  if (exif.length % 2 === 1) exifChunkFinal = Buffer.concat([exifChunk, Buffer.from([0])])
+  if (exif.length % 2 === 1) exifChunk = Buffer.concat([exifChunk, Buffer.from([0])])
 
-  // WEBP = RIFF (12 bytes) + chunks
-  // Insertamos el EXIF después del header RIFF/WEBP
-  const riff = webpBuffer.subarray(0, 12)
-  const rest = webpBuffer.subarray(12)
-  const newWebp = Buffer.concat([riff, exifChunkFinal, rest])
-  // Actualizamos el tamaño RIFF (total - 8)
+  // Copiamos el buffer para no romper el original
+  let buf = Buffer.from(webpBuffer)
+
+  // Si tiene VP8X, prendemos el flag de EXIF (byte 20, bit 3) y metemos EXIF después de VP8X
+  if (buf.toString("ascii", 12, 16) === "VP8X") {
+    // VP8X: 8 bytes header + 10 bytes data. Flag EXIF está en el byte 20
+    buf[20] = buf[20] | 0x08 // <- Prende EXIF
+    let vp8xSize = buf.readUInt32LE(16)
+    let vp8xTotal = 8 + vp8xSize + (vp8xSize % 2) // header + data + padding
+    let head = buf.subarray(0, 12 + vp8xTotal)
+    let rest = buf.subarray(12 + vp8xTotal)
+    // Si ya tenía un EXIF viejo, lo quitamos
+    if (rest.toString("ascii", 0, 4) === "EXIF") {
+      let oldSize = rest.readUInt32LE(4)
+      let oldTotal = 8 + oldSize + (oldSize % 2)
+      rest = rest.subarray(oldTotal)
+    }
+    let newWebp = Buffer.concat([head, exifChunk, rest])
+    newWebp.writeUInt32LE(newWebp.length - 8, 4)
+    return newWebp
+  }
+
+  // Si no tiene VP8X, lo metemos después del RIFF como antes
+  const riff = buf.subarray(0, 12)
+  const rest = buf.subarray(12)
+  let newWebp = Buffer.concat([riff, exifChunk, rest])
   newWebp.writeUInt32LE(newWebp.length - 8, 4)
   return newWebp
 }
@@ -43,7 +56,7 @@ let handler = async (m, { conn, args, text }) => {
   }
   try {
     let buffer = await q.download()
-    if (!buffer) return conn.sendMessage(chatId, { text: `> ✖️ Error al descargar el sticker.` }, { quoted: m })
+    if (!buffer) return conn.sendMessage(chatId, { text: `> ✖️ Error al descargar.` }, { quoted: m })
 
     let raw = (text || args?.join(" ") || "").replace(/^\.?wm\s*/i, "").trim()
     let packname = raw.includes('|') ? raw.split('|')[0].trim() : (raw || "hrz")
@@ -51,6 +64,7 @@ let handler = async (m, { conn, args, text }) => {
 
     let exifSticker = addExifPure(buffer, packname, author)
 
+    // Mandamos el sticker primero
     await conn.sendMessage(chatId, { sticker: exifSticker }, { quoted: m })
     await conn.sendMessage(chatId, { text: `✅ WM listo: *${packname}*` }, { quoted: m })
   } catch (e) {
