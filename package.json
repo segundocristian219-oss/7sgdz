@@ -1,22 +1,35 @@
 {
   "name": "angel-bot",
-  "version": "3.0.0",
+  "version": "1.0.0",
+  "description": "Angel Bot - WhatsApp Bot (Multi-Device)",
+  "main": "index.js",
   "type": "module",
-  "engines": {
-    "node": ">=18"
-  },
   "scripts": {
     "start": "node index.js"
   },
+  "author": "Angel Bot",
+  "license": "MIT",
   "dependencies": {
-"@whiskeysockets/baileys":"github:ds6/buils",
+    "@hapi/boom": "^10.0.1",
+    "@whiskeysockets/baileys": "^6.7.21",
+    "axios": "^1.7.2",
     "chalk": "^5.3.0",
+    "cheerio": "^1.0.0",
+    "dotenv": "^16.4.5",
+    "file-type": "^19.6.0",
+    "fluent-ffmpeg": "^2.1.2",
+    "form-data": "^4.0.0",
+    "moment-timezone": "^0.5.45",
     "node-cache": "^5.1.2",
-    "pino": "^8.19.0",
-    "yt-search":"^2.10.3",
-    "syntax-error": "^1.4.0",
-    "ws": "^8.16.0",
+    "node-fetch": "^3.3.2",
+    "node-webpmux": "^3.2.0",
+    "pino": "^9.1.0",
+    "sharp": "^0.33.5",
+    "ws": "^8.18.3",
     "yargs": "^17.7.2",
-    "google-libphonenumber": "^3.2.33"
+    "yt-search": "^2.11.0"
+  },
+  "optionalDependencies": {
+    "wa-sticker-formatter": "^4.4.4"
   }
 }
